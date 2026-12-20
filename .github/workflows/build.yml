@@ -3,54 +3,80 @@ name: Build Kernel
 on:
   workflow_dispatch:
   push:
-    branches: [ master ]
+    branches:
+      - master
 
 jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - name: Checkout source
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install build dependencies
+      - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison flex libssl-dev make \
-            libc6-dev libncurses5-dev device-tree-compiler \
-            git zip ccache build-essential libtinfo5 lib32z1 lib32stdc++6 python2
+          sudo apt-get install -y bc bison flex libssl-dev make device-tree-compiler git zip ccache build-essential libtinfo5 lib32z1 lib32stdc++6 python2
           sudo ln -sf /usr/bin/python2 /usr/bin/python
 
-      - name: Clone GCC 4.9 toolchains
+      - name: Clone toolchains
         run: |
-          git clone --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9 gcc64
-          git clone --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9 gcc32
+          git clone --depth=1 -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git gcc64
+          git clone --depth=1 -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git gcc32
+          git clone --depth=1 -b tools https://github.com/RyuujiX/android-kernel-tools.git clang-tools
 
-      - name: Build STOCK kernel (bisection, no drivers)
+      - name: Build kernel
         run: |
-          export PATH="$PWD/gcc64/bin:$PWD/gcc32/bin:$PATH"
+          export PATH="$PWD/clang-tools/clang/host/linux-x86/clang-r416183b/bin:$PWD/gcc64/bin:$PWD/gcc32/bin:$PATH"
+          export LD_LIBRARY_PATH="$PWD/clang-tools/clang/host/linux-x86/clang-r416183b/lib64:$LD_LIBRARY_PATH"
           export ARCH=arm64
           export KBUILD_BUILD_USER=dpi
           export KBUILD_BUILD_HOST=VPDJR212
-          echo '#!/usr/bin/env python' > scripts/gcc-wrapper.py
-          echo 'import sys, subprocess' >> scripts/gcc-wrapper.py
-          echo 'sys.exit(subprocess.call(sys.argv[1:]))' >> scripts/gcc-wrapper.py
-          chmod +x scripts/gcc-wrapper.py
-          find . -type f \( -name Makefile -o -name Kbuild -o -name '*.mk' \) -exec sed -i 's/-Werror[a-zA-Z0-9=,_-]*//g' {} +
-          : > .scmversion
-          perl -0777 -pi -e 's/(int check_version\([^{]*\{)/$1\n\treturn 1;/ or die "module.c patch did not match\n"' kernel/module.c
-          ARGS="O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-"
-          make $ARGS sdm450_sec_a02q_mea_mea_defconfig
-          ./scripts/config --file out/.config \
-            --set-str LOCALVERSION "-26302074" \
-            -d LOCALVERSION_AUTO
-          make $ARGS olddefconfig
-          echo "=== kernel version ==="
-          make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error"
-          strings out/arch/arm64/boot/Image 2>/dev/null | grep -m1 'Linux version' || true
 
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+          echo "=== compiler ==="
+          clang --version
+          aarch64-linux-android-ld --version | head -1
+
+          # pass-through gcc-wrapper stub (Samsung's forbidden-warnings wrapper breaks the build)
+          printf '%s\n' '#!/usr/bin/env python2' 'import sys, subprocess' 'sys.exit(subprocess.call(sys.argv[1:]))' > scripts/gcc-wrapper.py
+          chmod +x scripts/gcc-wrapper.py
+
+          # make sure CC=clang on the command line actually wins (strip the wrapper prefix if present)
+          sed -i 's|$(srctree)/scripts/gcc-wrapper.py ||g' Makefile || true
+
+          # strip -Werror everywhere so warnings never fail the build
+          find . \( -name 'Makefile*' -o -name 'Kbuild*' -o -name '*.mk' \) -exec sed -i 's/-Werror[a-zA-Z0-9=,_-]*//g' {} +
+
+          : > .scmversion
+
+          # bypass module version CRC check
+          perl -0777 -pi -e 's/(int check_version\([^{]*\{)/$1\n\treturn 1;/ or die "module.c check_version patch failed"' kernel/module.c
+
+          ARGS="O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-"
+
+          make $ARGS sdm450_sec_a02q_mea_mea_defconfig
+
+          # fix version string (no "+", match stock -26302074)
+          ./scripts/config --file out/.config --set-str LOCALVERSION "-26302074" --disable LOCALVERSION_AUTO
+
+          # enable wcn36xx WiFi driver (goal: monitor mode)
+          ./scripts/config --file out/.config \
+            --enable CFG80211 \
+            --enable MAC80211 \
+            --enable WLAN \
+            --enable WLAN_VENDOR_ATH \
+            --enable WCN36XX
+
+          make $ARGS olddefconfig
+
+          echo "=== resulting config (key symbols) ==="
+          grep -E 'CONFIG_WCN36XX|CONFIG_MAC80211|CONFIG_CFG80211|CONFIG_WLAN_VENDOR_ATH|CONFIG_LOCALVERSION' out/.config || true
+
+          make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error"
+
+      - name: Upload artifact
         if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: kernel-samsung-wcn36xx
           path: |
