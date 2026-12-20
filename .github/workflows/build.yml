@@ -50,25 +50,24 @@ jobs:
 
           ARGS="O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-"
 
-          make $ARGS sdm450_sec_a02q_mea_mea_defconfig
-
+          # Use the EXACT config from the running (booting) NetHunter kernel
+          mkdir -p out
+          cp "$GITHUB_WORKSPACE/kernel_booting.config" out/.config
           ./scripts/config --file out/.config --set-str LOCALVERSION "-26302074" --disable LOCALVERSION_AUTO
-
-          # DIAGNOSTIC: drivers DISABLED. Pure stock defconfig + clang only.
-          # This isolates whether clang itself produces a bootable kernel.
-
           make $ARGS olddefconfig
 
           echo "=== resulting config (key symbols) ==="
-          grep -E 'CONFIG_WCN36XX|CONFIG_MAC80211|CONFIG_CFG80211|CONFIG_WLAN_VENDOR_ATH|CONFIG_LOCALVERSION' out/.config || true
+          grep -E 'CONFIG_WCN36XX|CONFIG_MAC80211|CONFIG_CFG80211|CONFIG_WLAN=|CONFIG_LOCALVERSION' out/.config || true
 
           make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error"
+
+          cp out/.config out/config.txt
 
       - name: Upload artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-clang-nodrivers
+          name: kernel-bootcfg-nodrivers
           path: |
             out/arch/arm64/boot/Image*
-            out/.config
+            out/config.txt
