@@ -37,35 +37,25 @@ jobs:
           clang --version
           aarch64-linux-android-ld --version | head -1
 
-          # pass-through gcc-wrapper stub (Samsung's forbidden-warnings wrapper breaks the build)
           printf '%s\n' '#!/usr/bin/env python2' 'import sys, subprocess' 'sys.exit(subprocess.call(sys.argv[1:]))' > scripts/gcc-wrapper.py
           chmod +x scripts/gcc-wrapper.py
 
-          # make sure CC=clang on the command line actually wins (strip the wrapper prefix if present)
           sed -i 's|$(srctree)/scripts/gcc-wrapper.py ||g' Makefile || true
 
-          # strip -Werror everywhere so warnings never fail the build
           find . \( -name 'Makefile*' -o -name 'Kbuild*' -o -name '*.mk' \) -exec sed -i 's/-Werror[a-zA-Z0-9=,_-]*//g' {} +
 
           : > .scmversion
 
-          # bypass module version CRC check
           perl -0777 -pi -e 's/(int check_version\([^{]*\{)/$1\n\treturn 1;/ or die "module.c check_version patch failed"' kernel/module.c
 
           ARGS="O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-"
 
           make $ARGS sdm450_sec_a02q_mea_mea_defconfig
 
-          # fix version string (no "+", match stock -26302074)
           ./scripts/config --file out/.config --set-str LOCALVERSION "-26302074" --disable LOCALVERSION_AUTO
 
-          # enable wcn36xx WiFi driver (goal: monitor mode)
-          ./scripts/config --file out/.config \
-            --enable CFG80211 \
-            --enable MAC80211 \
-            --enable WLAN \
-            --enable WLAN_VENDOR_ATH \
-            --enable WCN36XX
+          # DIAGNOSTIC: drivers DISABLED. Pure stock defconfig + clang only.
+          # This isolates whether clang itself produces a bootable kernel.
 
           make $ARGS olddefconfig
 
@@ -78,7 +68,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-samsung-wcn36xx
+          name: kernel-clang-nodrivers
           path: |
             out/arch/arm64/boot/Image*
             out/.config
