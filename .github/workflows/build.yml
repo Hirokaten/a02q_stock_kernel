@@ -37,6 +37,9 @@ jobs:
           chmod +x scripts/gcc-wrapper.py
           find . -type f \( -name Makefile -o -name Kbuild -o -name '*.mk' \) -exec sed -i 's/-Werror[a-zA-Z0-9=,_-]*//g' {} +
           : > .scmversion
+          perl -0777 -pi -e 's/(int check_version\([^{]*\{)/$1\n\treturn 1;/ or die "module.c patch did not match\n"' kernel/module.c
+          echo "=== check_version patched (first lines) ==="
+          grep -A3 'int check_version' kernel/module.c | head -6
           ARGS="O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-"
           make $ARGS sdm450_sec_a02q_mea_mea_defconfig
           ./scripts/config --file out/.config \
