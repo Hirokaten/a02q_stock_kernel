@@ -38,8 +38,6 @@ jobs:
           find . -type f \( -name Makefile -o -name Kbuild -o -name '*.mk' \) -exec sed -i 's/-Werror[a-zA-Z0-9=,_-]*//g' {} +
           : > .scmversion
           perl -0777 -pi -e 's/(int check_version\([^{]*\{)/$1\n\treturn 1;/ or die "module.c patch did not match\n"' kernel/module.c
-          echo "=== check_version patched (first lines) ==="
-          grep -A3 'int check_version' kernel/module.c | head -6
           ARGS="O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-"
           make $ARGS sdm450_sec_a02q_mea_mea_defconfig
           ./scripts/config --file out/.config \
@@ -48,10 +46,16 @@ jobs:
             -e MAC80211 \
             -e WCN36XX \
             --set-str LOCALVERSION "-26302074" \
-            -d LOCALVERSION_AUTO
+            -d LOCALVERSION_AUTO \
+            -e VT \
+            -e VT_CONSOLE \
+            -e FRAMEBUFFER_CONSOLE \
+            -e DRM_FBDEV_EMULATION \
+            -e CMDLINE_EXTEND \
+            --set-str CMDLINE "console=tty0 ignore_loglevel"
           make $ARGS olddefconfig
-          echo "=== config after olddefconfig ==="
-          grep -E 'CONFIG_(WLAN_VENDOR_ATH|MAC80211|WCN36XX|CFG80211)=|LOCALVERSION' out/.config || echo "(symbols NOT set!)"
+          echo "=== console/fbcon config ==="
+          grep -E 'CONFIG_(FRAMEBUFFER_CONSOLE|VT|CMDLINE|DRM_FBDEV)' out/.config
           make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error"
           echo "=== built kernel version ==="
           strings out/arch/arm64/boot/Image 2>/dev/null | grep -m1 'Linux version' || true
