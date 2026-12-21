@@ -33,42 +33,43 @@ jobs:
           export KBUILD_BUILD_USER=dpi
           export KBUILD_BUILD_HOST=VPDJR212
 
-          echo "=== compiler ==="
-          clang --version
-          aarch64-linux-android-ld --version | head -1
-
           printf '%s\n' '#!/usr/bin/env python2' 'import sys, subprocess' 'sys.exit(subprocess.call(sys.argv[1:]))' > scripts/gcc-wrapper.py
           chmod +x scripts/gcc-wrapper.py
-
           sed -i 's|$(srctree)/scripts/gcc-wrapper.py ||g' Makefile || true
-
           find . \( -name 'Makefile*' -o -name 'Kbuild*' -o -name '*.mk' \) -exec sed -i 's/-Werror[a-zA-Z0-9=,_-]*//g' {} +
-
           : > .scmversion
 
-          perl -0777 -pi -e 's/(int check_version\([^{]*\{)/$1\n\treturn 1;/ or die "module.c check_version patch failed"' kernel/module.c
+          perl -0777 -pi -e 's/(int check_version\([^{]*\{)/$1\n\treturn 1;/ or die "module.c patch failed"' kernel/module.c
 
-          # Teach ext4 to accept+ignore the 'inlinecrypt' superblock option (old source lacks it)
+          # ext4: accept and ignore the 'inlinecrypt' superblock option
           perl -0777 -pi -e 's/(\{Opt_test_dummy_encryption, "test_dummy_encryption"\},)/$1\n\t{Opt_removed, "inlinecrypt"},/ or die "ext4 inlinecrypt patch failed"' fs/ext4/super.c
-          grep -n 'inlinecrypt' fs/ext4/super.c || true
+
+          # f2fs: accept and ignore the 'inlinecrypt' mount option
+          perl -0777 -pi -e 's/(\n)([ \t]+f2fs_err\(sbi, "Unrecognized mount option)/$1\t\t\tif (!strcmp(p, "inlinecrypt")) break;\n$2/ or die "f2fs inlinecrypt patch failed"' fs/f2fs/super.c
+
+          # dm-verity: do not panic on corruption (match NetHunter: tolerate modified system/vendor)
+          perl -0777 -pi -e 's/if \(ignore_fs_panic\)/if (1)/ or die "dm-verity target patch failed"' drivers/md/dm-verity-target.c
+          perl -0777 -pi -e 's/if \(ignore_fs_panic\)/if (1)/ or die "dm-verity debug patch failed"' drivers/md/dm-verity-debug.c
+
+          echo "=== patch verify ==="
+          grep -n 'inlinecrypt' fs/ext4/super.c fs/f2fs/super.c | head
+          grep -n 'if (1)' drivers/md/dm-verity-target.c drivers/md/dm-verity-debug.c | head
 
           ARGS="O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi-"
 
-          # Use the EXACT config from the running (booting) NetHunter kernel
           mkdir -p out
           cp "$GITHUB_WORKSPACE/kernel_booting.config" out/.config
           ./scripts/config --file out/.config --set-str LOCALVERSION "-26302074" --disable LOCALVERSION_AUTO
           make $ARGS olddefconfig
 
           make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error"
-
           cp out/.config out/config.txt
 
       - name: Upload artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-inlinecrypt-fix
+          name: kernel-verity-f2fs-fix
           path: |
             out/arch/arm64/boot/Image*
             out/config.txt
